@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 
 # 1. Dynamically target the file in the script's folder location
 script_dir = os.path.dirname(os.path.abspath(__file__))
-json_path = os.path.join(script_dir, "battery_data.json")
+json_path = os.path.join(script_dir, "zfw7e3fuji3wdgucgpxwf2hdiy.json")
 
 parsed_items = []
 
