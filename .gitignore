@@ -5,3 +5,4 @@ secret.ini
 .vscode/launch.json
 .vscode/ipch
 secret_flags.ini
+.venv
