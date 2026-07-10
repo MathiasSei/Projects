@@ -3,13 +3,14 @@
 #include "network_time.h"
 #include <WiFi.h>
 #include <Preferences.h>
+#include <time.h>
 
 Preferences prefs;
 
 // Global instantiation declarations
 size_t rtcPageCount = 0;
 size_t rtcCurrentPageIndex = 0;
-uint32_t rtcPageDelaySec = 45; 
+uint32_t rtcPageDelaySec = 60; 
 uint32_t rtcTickCounter = 0;
 uint32_t rtcFailCount = 0;
 bool rtcHasValidData = false;
@@ -19,7 +20,11 @@ char rtcErrorMessage[64] = "No Error";
 char statusIcon = 'F'; 
 const char* awsEndpoint = "https://lowbd437e3.execute-api.eu-north-1.amazonaws.com/v1/data";
 
-// --- Moving Average Variables ---
+// Offline Cycle & Sync Counters 
+uint32_t rtcCurrentCycleCount = 0;
+uint32_t rtcMaxCycles = 3; // Default fallback to 3 loops
+char rtcLastSyncTime[16] = "--:--";
+
 int rtcBatteryHistory[4] = {0, 0, 0, 0};
 int rtcBatteryReadingCount = 0;
 
@@ -30,7 +35,6 @@ void setup() {
     Serial.println("\n--- ESP32-C3 Modular Boot Sequential Mode ---");
     loadStateFromFlash(); 
 
-    // Globally establish the correct attenuation settings for your resistor divider readings
     analogSetAttenuation(ADC_11db);
     analogSetPinAttenuation(BATTERY_PIN, ADC_11db);
 
@@ -43,36 +47,44 @@ void setup() {
         rtcIsFirstBoot = false;
         rtcHasValidData = false;
         rtcCurrentPageIndex = 0;
+        rtcCurrentCycleCount = 0;
         rtcTickCounter = 0;
         rtcFailCount = 0;
         rtcTriggerFullRefresh = true; 
+        strlcpy(rtcLastSyncTime, "--:--", sizeof(rtcLastSyncTime));
         strlcpy(rtcErrorMessage, "None", sizeof(rtcErrorMessage));
         saveStateToFlash();
     }
 
-    // 1. Unconditional Battery Telemetry Gathering (Always available for display draw)
-    uint32_t rawSum = 0;
-    for(int i = 0; i < 15; i++) { 
-        rawSum += analogReadMilliVolts(BATTERY_PIN); 
-        delay(5); 
-    }
-    double measuredMv = rawSum / 15.0;
-    double batV = (measuredMv * 2.0) / 1000.0; // The raw calculated voltage
-    int currentPct = getBatteryPercentage();   // The rolling smoothed moving average percentage
-
-    // Network Processing Conditional Logic Block
+    // Gated Wi-Fi and Upload Pipeline
     if (!rtcHasValidData || rtcPageCount == 0) {
         if (rtcFailCount > 0) statusIcon = 'R'; 
         
-        Serial.println("[System] Data Cache Empty. Connecting...");
+        Serial.println("[System] Target cycles reached or cache empty. Triggering Wi-Fi...");
         if (!connectWiFi()) {
             handleError("WiFi Link Timeout");
         }
         
         syncTime();
         statusIcon = 'F';
+
+        // Read clock hardware time after sync to save the sync marker
+        struct tm timeinfo;
+        if (getLocalTime(&timeinfo)) {
+            strftime(rtcLastSyncTime, sizeof(rtcLastSyncTime), "%H:%M", &timeinfo);
+        }
         
-        // 2. Transmit telemetry to AWS securely over Wi-Fi
+        // Unconditional Battery Telemetry Gathering ONLY during Wi-Fi window
+        uint32_t rawSum = 0;
+        for(int i = 0; i < 15; i++) { 
+            rawSum += analogReadMilliVolts(BATTERY_PIN); 
+            delay(5); 
+        }
+        double measuredMv = rawSum / 15.0;
+        double batV = (measuredMv * 2.0) / 1000.0; 
+        int currentPct = getBatteryPercentage();   
+
+        // Transmit battery log telemetry
         sendBatteryLogs(batV, currentPct);
         
         updateDisplay("Fetching API...");
@@ -87,8 +99,11 @@ void setup() {
         
         rtcHasValidData = true;
         rtcCurrentPageIndex = 0; 
+        rtcCurrentCycleCount = 0; 
         rtcFailCount = 0;
         saveStateToFlash();
+    } else {
+        Serial.printf("[System] Offline Loop: Cycle %d of %d\n", rtcCurrentCycleCount + 1, rtcMaxCycles);
     }
 
     statusIcon = 'W'; 
@@ -99,8 +114,12 @@ void setup() {
 
     if (rtcCurrentPageIndex >= rtcPageCount) {
         rtcCurrentPageIndex = 0; 
-        rtcHasValidData = false; 
-        rtcTriggerFullRefresh = true; 
+        rtcCurrentCycleCount++; 
+        
+        if (rtcCurrentCycleCount >= rtcMaxCycles) {
+            rtcHasValidData = false;         
+            rtcTriggerFullRefresh = true;    
+        }
     }
 
     saveStateToFlash(); 
@@ -120,9 +139,12 @@ void loadStateFromFlash() {
     rtcTriggerFullRefresh = prefs.getBool("fullRefresh", true); 
     rtcCurrentPageIndex = prefs.getUInt("pageIdx", 0);
     rtcPageCount = prefs.getUInt("pageCount", 0);
-    rtcPageDelaySec = prefs.getUInt("delaySec", 45);
+    rtcPageDelaySec = prefs.getUInt("delaySec", 60);
     rtcTickCounter = prefs.getUInt("tick", 0);
     rtcFailCount = prefs.getUInt("failCount", 0);
+    rtcCurrentCycleCount = prefs.getUInt("cycleCount", 0);
+    rtcMaxCycles = prefs.getUInt("maxCycles", 3);
+    prefs.getString("lastSync", rtcLastSyncTime, sizeof(rtcLastSyncTime));
     prefs.getString("errMsg", rtcErrorMessage, sizeof(rtcErrorMessage));
     prefs.end();
 }
@@ -137,6 +159,9 @@ void saveStateToFlash() {
     prefs.putUInt("delaySec", rtcPageDelaySec);
     prefs.putUInt("tick", rtcTickCounter);
     prefs.putUInt("failCount", rtcFailCount);
+    prefs.putUInt("cycleCount", rtcCurrentCycleCount);
+    prefs.putUInt("maxCycles", rtcMaxCycles);
+    prefs.putString("lastSync", rtcLastSyncTime);
     prefs.putString("errMsg", rtcErrorMessage);
     prefs.end();
 }

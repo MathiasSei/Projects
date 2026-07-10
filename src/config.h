@@ -1,9 +1,6 @@
 #pragma once
 #include <Arduino.h>
 
-// Note: Network Credentials (LOCAL_SSID, LOCAL_PASS, AWS_API_KEY) 
-// are injected globally via platformio.ini and secret_flags.ini
-
 // --- Pin Definitions ---
 #define EINK_SCL   4   
 #define EINK_SDA   6   
@@ -24,6 +21,11 @@ extern bool rtcIsFirstBoot;
 extern bool rtcTriggerFullRefresh; 
 extern char rtcErrorMessage[64]; 
 extern char statusIcon; 
+
+// --- Offline Multi-Cycle & Sync Trackers ---
+extern uint32_t rtcCurrentCycleCount; 
+extern uint32_t rtcMaxCycles;         
+extern char rtcLastSyncTime[16];
 
 // --- Battery Moving Average Tracker ---
 extern int rtcBatteryHistory[4];
