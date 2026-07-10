@@ -35,6 +35,10 @@ void setup() {
     Serial.println("\n--- ESP32-C3 Modular Boot Sequential Mode ---");
     loadStateFromFlash(); 
 
+    // Get the hardware reason for why the chip is turning on right now
+    esp_reset_reason_t reason = esp_reset_reason();
+    Serial.printf("[Hardware] Reset Reason Code: %d\n", reason);
+
     analogSetAttenuation(ADC_11db);
     analogSetPinAttenuation(BATTERY_PIN, ADC_11db);
 
@@ -42,6 +46,16 @@ void setup() {
     tzset();
     
     initDisplay();
+
+    // --- NEW: FORCE WI-FI ON PHYSICAL RESET BUTTON PRESS ---
+    // ESP_RST_POWERON = First battery plug-in
+    // ESP_RST_EXT     = Physical RST button press on the board
+    if (reason == ESP_RST_POWERON || reason == ESP_RST_EXT) {
+        Serial.println("[Button] Physical Reset detected! Forcing immediate Wi-Fi Sync...");
+        rtcHasValidData = false;         // Flags system that cache is stale
+        rtcCurrentCycleCount = rtcMaxCycles; // Forces network gateway pipeline open
+        rtcTriggerFullRefresh = true;    // Clear the screen crisp
+    }
 
     if (rtcIsFirstBoot) {
         rtcIsFirstBoot = false;
@@ -56,11 +70,11 @@ void setup() {
         saveStateToFlash();
     }
 
-    // Gated Wi-Fi and Upload Pipeline
+    // --- SMART NETWORK CHECK GATED PIPELINE ---
     if (!rtcHasValidData || rtcPageCount == 0) {
         if (rtcFailCount > 0) statusIcon = 'R'; 
         
-        Serial.println("[System] Target cycles reached or cache empty. Triggering Wi-Fi...");
+        Serial.println("[System] Wi-Fi Gate Triggered. Connecting...");
         if (!connectWiFi()) {
             handleError("WiFi Link Timeout");
         }
@@ -68,13 +82,11 @@ void setup() {
         syncTime();
         statusIcon = 'F';
 
-        // Read clock hardware time after sync to save the sync marker
         struct tm timeinfo;
         if (getLocalTime(&timeinfo)) {
             strftime(rtcLastSyncTime, sizeof(rtcLastSyncTime), "%H:%M", &timeinfo);
         }
         
-        // Unconditional Battery Telemetry Gathering ONLY during Wi-Fi window
         uint32_t rawSum = 0;
         for(int i = 0; i < 15; i++) { 
             rawSum += analogReadMilliVolts(BATTERY_PIN); 
@@ -84,7 +96,6 @@ void setup() {
         double batV = (measuredMv * 2.0) / 1000.0; 
         int currentPct = getBatteryPercentage();   
 
-        // Transmit battery log telemetry
         sendBatteryLogs(batV, currentPct);
         
         updateDisplay("Fetching API...");
