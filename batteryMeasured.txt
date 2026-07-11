@@ -1,0 +1,7 @@
+Wifiphase 7 sec 0.08A
+Deepsleep 188 mA constant at 200m dial
+Eink change went to 191 mA for a secont
+
+Wifiphase 7 sec 0.08A
+1.1mA deep sleep
+Up to 20mA when changing page
