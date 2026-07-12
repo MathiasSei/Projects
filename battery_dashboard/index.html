@@ -6,6 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ESP32-C3 Battery Monitor</title>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/date-fns@2.29.3/dist/date-fns.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns"></script>
     <style>
         body {
@@ -91,49 +92,41 @@
     </div>
 
     <script>
-        const DATA_API_URL = "https://jh9wag9l5h.execute-api.eu-north-1.amazonaws.com/v1/data";
-        // const AWS_API_KEY = "[ENCRYPTION_KEY]";
+        // FIXED: URL updated to your live, tested path including your new limit query parameter
+        const DATA_API_URL = "https://jh9wag9l5h.execute-api.eu-north-1.amazonaws.com/data?limit=100";
 
         async function fetchTelemetry() {
             try {
-                const response = await fetch(DATA_API_URL, {
-                    method: "GET",
-                    headers: {
-                        "x-api-key": AWS_API_KEY
-                    }
-                });
+                const response = await fetch(DATA_API_URL);
                 const items = await response.json();
-
+                
                 if (!items || items.length === 0) {
                     document.getElementById('connection-status').innerText = "No data found in BetteryLogs.";
                     return;
                 }
 
-                // Clean and Map directly to your Python-unboxed data fields
                 const parsedData = items.map(row => ({
-                    x: new Date(row.timestamp), // Converts your String timestamp to real date object
-                    y: parseFloat(row.percentage), // Target percentage line
+                    x: new Date(row.timestamp), 
+                    y: parseFloat(row.percentage), 
                     voltage: parseFloat(row.voltage)
-                })).sort((a, b) => a.x - b.x); // Sort chronological order
+                })).sort((a, b) => a.x - b.x); 
 
                 updateDashboard(parsedData);
             } catch (error) {
                 console.error("Error fetching data:", error);
-                document.getElementById('connection-status').innerText = "API Authorization or Parsing Error.";
+                document.getElementById('connection-status').innerText = "Error loading data.";
             }
         }
 
         function updateDashboard(data) {
             const latest = data[data.length - 1];
 
-            // Push the newest numbers to the dashboard cards
             document.getElementById('current-pct').innerText = `${latest.y}%`;
             document.getElementById('current-v').innerText = `${latest.voltage}V`;
             document.getElementById('connection-status').innerText = `Last update: ${latest.x.toLocaleString()}`;
 
             calculateTimeRemaining(data);
 
-            // Initialize Chart.js timeline
             const ctx = document.getElementById('batteryChart').getContext('2d');
             new Chart(ctx, {
                 type: 'line',
@@ -145,8 +138,7 @@
                             borderColor: '#1976d2',
                             backgroundColor: 'rgba(25, 118, 210, 0.05)',
                             borderWidth: 2,
-                            tension: 0.1,
-                            yAxisID: 'y'
+                            tension: 0.1
                         }
                     ]
                 },
@@ -171,7 +163,6 @@
         function calculateTimeRemaining(data) {
             if (data.length < 5) return;
 
-            // Look at a slice of data to establish rate of drain
             let lookbackData = data.slice(-10);
             const firstPoint = lookbackData[0];
             const lastPoint = lookbackData[lookbackData.length - 1];
@@ -197,6 +188,9 @@
             }
             document.getElementById('time-remaining').style.color = "#d32f2f";
         }
+
+        // FIXED: Kickstarts data collection immediately upon document load
+        window.onload = fetchTelemetry;
     </script>
 </body>
 
