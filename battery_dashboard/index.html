@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ESP32-C3 Battery Monitor</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns"></script>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #f4f7f6;
+            color: #333;
+            margin: 0;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1000px;
+            margin: 0 auto;
+        }
+
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: white;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05);
+            margin-bottom: 20px;
+        }
+
+        .card {
+            background: white;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05);
+            margin-bottom: 20px;
+        }
+
+        .stat-value {
+            font-size: 2rem;
+            font-weight: bold;
+            color: #1976d2;
+        }
+
+        .stat-label {
+            font-size: 0.85rem;
+            color: #666;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="container">
+        <div class="header">
+            <h2>ESP32-C3 Battery Telemetry</h2>
+            <div id="connection-status" style="color: #666;">Loading database entries...</div>
+        </div>
+
+        <div class="stats-grid">
+            <div class="card">
+                <div class="stat-label">Current Charge</div>
+                <div id="current-pct" class="stat-value">--%</div>
+            </div>
+            <div class="card">
+                <div class="stat-label">Cell Voltage</div>
+                <div id="current-v" class="stat-value">--V</div>
+            </div>
+            <div class="card">
+                <div class="stat-label">Estimated Lifespan Remaining</div>
+                <div id="time-remaining" class="stat-value" style="color: #d32f2f;">Calculating...</div>
+            </div>
+        </div>
+
+        <div class="card">
+            <canvas id="batteryChart" width="100%" height="40px"></canvas>
+        </div>
+    </div>
+
+    <script>
+        const DATA_API_URL = "https://jh9wag9l5h.execute-api.eu-north-1.amazonaws.com/v1/data";
+        // const AWS_API_KEY = "[ENCRYPTION_KEY]";
+
+        async function fetchTelemetry() {
+            try {
+                const response = await fetch(DATA_API_URL, {
+                    method: "GET",
+                    headers: {
+                        "x-api-key": AWS_API_KEY
+                    }
+                });
+                const items = await response.json();
+
+                if (!items || items.length === 0) {
+                    document.getElementById('connection-status').innerText = "No data found in BetteryLogs.";
+                    return;
+                }
+
+                // Clean and Map directly to your Python-unboxed data fields
+                const parsedData = items.map(row => ({
+                    x: new Date(row.timestamp), // Converts your String timestamp to real date object
+                    y: parseFloat(row.percentage), // Target percentage line
+                    voltage: parseFloat(row.voltage)
+                })).sort((a, b) => a.x - b.x); // Sort chronological order
+
+                updateDashboard(parsedData);
+            } catch (error) {
+                console.error("Error fetching data:", error);
+                document.getElementById('connection-status').innerText = "API Authorization or Parsing Error.";
+            }
+        }
+
+        function updateDashboard(data) {
+            const latest = data[data.length - 1];
+
+            // Push the newest numbers to the dashboard cards
+            document.getElementById('current-pct').innerText = `${latest.y}%`;
+            document.getElementById('current-v').innerText = `${latest.voltage}V`;
+            document.getElementById('connection-status').innerText = `Last update: ${latest.x.toLocaleString()}`;
+
+            calculateTimeRemaining(data);
+
+            // Initialize Chart.js timeline
+            const ctx = document.getElementById('batteryChart').getContext('2d');
+            new Chart(ctx, {
+                type: 'line',
+                data: {
+                    datasets: [
+                        {
+                            label: 'Battery Percentage (%)',
+                            data: data,
+                            borderColor: '#1976d2',
+                            backgroundColor: 'rgba(25, 118, 210, 0.05)',
+                            borderWidth: 2,
+                            tension: 0.1,
+                            yAxisID: 'y'
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    scales: {
+                        x: {
+                            type: 'time',
+                            time: { unit: 'minute', displayFormats: { minute: 'HH:mm' } },
+                            title: { display: true, text: 'Time Logged' }
+                        },
+                        y: {
+                            min: 0,
+                            max: 100,
+                            title: { display: true, text: 'Percentage (%)' }
+                        }
+                    }
+                }
+            });
+        }
+
+        function calculateTimeRemaining(data) {
+            if (data.length < 5) return;
+
+            // Look at a slice of data to establish rate of drain
+            let lookbackData = data.slice(-10);
+            const firstPoint = lookbackData[0];
+            const lastPoint = lookbackData[lookbackData.length - 1];
+
+            const pctDrop = firstPoint.y - lastPoint.y;
+            const timeDeltaMs = lastPoint.x - firstPoint.x;
+
+            if (pctDrop <= 0) {
+                document.getElementById('time-remaining').innerText = "Stable/Charging";
+                document.getElementById('time-remaining').style.color = "#2e7d32";
+                return;
+            }
+
+            const msPerPercent = timeDeltaMs / pctDrop;
+            const remainingPct = lastPoint.y;
+            const totalMsLeft = remainingPct * msPerPercent;
+            const hoursLeft = totalMsLeft / (1000 * 60 * 60);
+
+            if (hoursLeft > 24) {
+                document.getElementById('time-remaining').innerText = `${(hoursLeft / 24).toFixed(1)} Days`;
+            } else {
+                document.getElementById('time-remaining').innerText = `${hoursLeft.toFixed(1)} Hours`;
+            }
+            document.getElementById('time-remaining').style.color = "#d32f2f";
+        }
+    </script>
+</body>
+
+</html>
