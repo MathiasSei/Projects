@@ -31,6 +31,39 @@
             border-radius: 12px;
             box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05);
             margin-bottom: 20px;
+            flex-wrap: wrap;
+            gap: 15px;
+        }
+
+        .controls {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .controls input {
+            width: 70px;
+            padding: 8px 12px;
+            font-size: 1rem;
+            border: 1px solid #ccc;
+            border-radius: 6px;
+            text-align: center;
+        }
+
+        .controls button {
+            padding: 8px 16px;
+            font-size: 1rem;
+            background-color: #1976d2;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: background 0.2s;
+        }
+
+        .controls button:hover {
+            background-color: #115293;
         }
 
         .card {
@@ -67,8 +100,16 @@
 
     <div class="container">
         <div class="header">
-            <h2>ESP32-C3 Battery Telemetry</h2>
-            <div id="connection-status" style="color: #666;">Loading database entries...</div>
+            <div>
+                <h2 style="margin: 0 0 5px 0;">ESP32-C3 Battery Telemetry</h2>
+                <div id="connection-status" style="color: #666;">Loading database entries...</div>
+            </div>
+            
+            <div class="controls">
+                <label for="limit-input" style="font-weight: 500; font-size: 0.95rem;">Logs to Fetch:</label>
+                <input type="number" id="limit-input" value="100" min="1" max="2000">
+                <button onclick="fetchTelemetry()">Update Graph</button>
+            </div>
         </div>
 
         <div class="stats-grid">
@@ -92,12 +133,18 @@
     </div>
 
     <script>
-        // FIXED: URL updated to your live, tested path including your new limit query parameter
-        const DATA_API_URL = "https://jh9wag9l5h.execute-api.eu-north-1.amazonaws.com/data?limit=100";
+        const BASE_API_URL = "https://jh9wag9l5h.execute-api.eu-north-1.amazonaws.com/data";
+        let batteryChartInstance = null; // Tracks global canvas context to clear memory leaks
 
         async function fetchTelemetry() {
+            // Read input configuration choice directly from document body
+            const limit = document.getElementById('limit-input').value || 100;
+            const targetUrl = `${BASE_API_URL}?limit=${limit}`;
+            
+            document.getElementById('connection-status').innerText = `Fetching last ${limit} logs...`;
+
             try {
-                const response = await fetch(DATA_API_URL);
+                const response = await fetch(targetUrl);
                 const items = await response.json();
                 
                 if (!items || items.length === 0) {
@@ -123,12 +170,18 @@
 
             document.getElementById('current-pct').innerText = `${latest.y}%`;
             document.getElementById('current-v').innerText = `${latest.voltage}V`;
-            document.getElementById('connection-status').innerText = `Last update: ${latest.x.toLocaleString()}`;
+            document.getElementById('connection-status').innerText = `Last update: ${latest.x.toLocaleString()} (${data.length} points plotted)`;
 
             calculateTimeRemaining(data);
 
             const ctx = document.getElementById('batteryChart').getContext('2d');
-            new Chart(ctx, {
+            
+            // FIXED: If an existing chart window is alive, erase it so lines don't stack up visually
+            if (batteryChartInstance) {
+                batteryChartInstance.destroy();
+            }
+
+            batteryChartInstance = new Chart(ctx, {
                 type: 'line',
                 data: {
                     datasets: [
@@ -189,7 +242,6 @@
             document.getElementById('time-remaining').style.color = "#d32f2f";
         }
 
-        // FIXED: Kickstarts data collection immediately upon document load
         window.onload = fetchTelemetry;
     </script>
 </body>
